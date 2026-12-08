@@ -1,0 +1,76 @@
+name: Build ApkShellext2-Plus
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Upstream ref to build"
+        required: false
+        default: "main"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout upstream
+        uses: actions/checkout@v4
+        with:
+          repository: MaterDawn/ApkShellext2-Plus
+          ref: ${{ github.event.inputs.ref || 'main' }}
+          submodules: recursive
+          fetch-depth: 1
+
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Verify .NET Framework 4.8 targeting pack
+        shell: pwsh
+        run: |
+          $p = "${env:ProgramFiles(x86)}\Reference Assemblies\Microsoft\Framework\.NETFramework\v4.8"
+          if (-not (Test-Path $p)) {
+            throw ".NET Framework 4.8 targeting pack not found at $p"
+          }
+          Write-Host "Found: $p"
+
+      - name: Build Release
+        shell: pwsh
+        run: |
+          msbuild ApkShellext2\ApkShellext2.csproj `
+            /p:Configuration=Release `
+            /p:Platform=AnyCPU `
+            /restore `
+            /m
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify output
+        shell: pwsh
+        run: |
+          $dll = "ApkShellext2\bin\Release\ApkShellext2.dll"
+          if (-not (Test-Path $dll)) { throw "Missing build output: $dll" }
+          Get-ChildItem "ApkShellext2\bin\Release" -Recurse |
+            Select-Object FullName, Length
+
+      - name: Package artifact
+        shell: pwsh
+        run: |
+          $src = "ApkShellext2\bin\Release"
+          $stage = "artifact-stage"
+          $zip = "ApkShellext2-Plus.zip"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item "$src\*" $stage -Recurse -Force
+          Compress-Archive -Path "$stage\*" -DestinationPath $zip -Force
+          Get-FileHash $zip -Algorithm SHA256 | Format-List
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ApkShellext2-Plus
+          path: ApkShellext2-Plus.zip
+          if-no-files-found: error
+          retention-days: 90
